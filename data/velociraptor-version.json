@@ -1,8 +1,8 @@
 {
   "velociraptor_version": "0.77.4",
-  "triage_targets_sha256": "0538867c96222150f60ef956e1c011718da0b62ee4055632fe24052b5cc5060c",
-  "linux_triage_targets_sha256": "c515f1dc9940ad3bb3cf5bfee4f233881cd4cc06cbab7b8413791129d48b2465",
-  "last_build_timestamp": "2026-11-23T18:05:21Z",
-  "triage_targets_etag": "\"6aef4405-c401\"",
-  "linux_triage_targets_etag": "\"6aef4405-3ba9\""
+  "triage_targets_sha256": "04499b7fda82a854b1671fdb647e810f4fede53a9b011e05721da931adf102e6",
+  "linux_triage_targets_sha256": "a8b1d7077b4fbc0204a3968f2017ecc4ffb34061b830fd0e12af9dc3bffd57e6",
+  "last_build_timestamp": "2026-11-30T18:05:36Z",
+  "triage_targets_etag": "\"6b08e93f-c6a6\"",
+  "linux_triage_targets_etag": "\"6b08e93f-3d38\""
 }
