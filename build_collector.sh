@@ -141,40 +141,15 @@ fi
 unzip -o Windows.Triage.Targets.zip -d ./datastore/artifact_definitions/Windows/Triage
 rm Windows.Triage.Targets.zip
 
-# Download and extract Linux.Triage.UAC artifact
+# Verify and extract the pinned Linux.Triage.UAC artifact
 mkdir -p ./datastore/artifact_definitions/Linux/Triage
-LINUX_ARTIFACT_URL="https://triage.velocidex.com/artifacts/Linux.Triage.UAC.zip"
-echo "Downloading Linux.Triage.UAC artifact..."
-download_with_retry "$LINUX_ARTIFACT_URL" "Linux.Triage.UAC.zip" || exit 1
-
-# Compute SHA256 hash of downloaded Linux artifact for integrity verification
-LINUX_ARTIFACT_SHA256=$(sha256sum Linux.Triage.UAC.zip | cut -d' ' -f1)
-echo "Linux.Triage.UAC.zip SHA256: $LINUX_ARTIFACT_SHA256"
-
-# Detect a mid-build republish (release raced our build); curl already ensured
-# the download itself is complete.
-if [ -n "${LINUX_TRIAGE_ETAG:-}" ]; then
-  verify_download_not_raced "$LINUX_ARTIFACT_URL" "Linux.Triage.UAC.zip" "$LINUX_TRIAGE_ETAG" "Linux.Triage.UAC"
-fi
-
-# Verify Linux artifact hash against previously stored value (detect tampering if ETag reused)
-if [ -f data/velociraptor-version.json ]; then
-  STORED_LINUX_SHA256=$(jq -r '.linux_triage_targets_sha256 // ""' data/velociraptor-version.json 2>/dev/null || echo "")
-  STORED_LINUX_ETAG=$(jq -r '.linux_triage_targets_etag // ""' data/velociraptor-version.json 2>/dev/null || echo "")
-  if [ -n "$STORED_LINUX_SHA256" ] && [ -n "$STORED_LINUX_ETAG" ] && [ "$STORED_LINUX_ETAG" = "${LINUX_TRIAGE_ETAG:-}" ]; then
-    if [ "$STORED_LINUX_SHA256" != "$LINUX_ARTIFACT_SHA256" ]; then
-      echo "SECURITY WARNING: Linux artifact hash mismatch detected!" >&2
-      echo "  ETag is unchanged: $STORED_LINUX_ETAG" >&2
-      echo "  Previous SHA256:   $STORED_LINUX_SHA256" >&2
-      echo "  Current SHA256:    $LINUX_ARTIFACT_SHA256" >&2
-      echo "This could indicate artifact tampering or cache inconsistency." >&2
-      echo "Failing build for manual investigation." >&2
-      rm -f Linux.Triage.UAC.zip
-      exit 1
-    fi
-    echo "Linux artifact hash verified: matches previously stored value"
-  fi
-fi
+# Linux.Triage.UAC built from velociraptor-triage-collector commit
+# dcf0b1fbcc2e7294c930b10df7438ac17e89aeb1 (guarded PE profile based on PR 44).
+# Restore the live download and ETag check once the corrected upstream bundle passes CI.
+LINUX_ARTIFACT_SHA256=6ecbb8a964980d59bc309700a2dbae631423d99a2b3d1f1b0ec624feb1bfd242
+echo "$LINUX_ARTIFACT_SHA256  Linux.Triage.UAC.candidate.zip" | sha256sum --check --strict || exit 1
+cp Linux.Triage.UAC.candidate.zip Linux.Triage.UAC.zip || exit 1
+unset LINUX_TRIAGE_ETAG
 
 unzip -o Linux.Triage.UAC.zip -d ./datastore/artifact_definitions/Linux/Triage
 rm Linux.Triage.UAC.zip
