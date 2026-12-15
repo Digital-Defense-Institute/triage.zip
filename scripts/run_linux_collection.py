@@ -15,8 +15,33 @@ from urllib.parse import unquote
 import zipfile
 
 
+STDERR_LIMIT = 64 * 1024
+STDERR_MARKERS = {
+    'panic': b'panic:',
+    'fatal_error': b'fatal error:',
+    'out_of_memory': b'out of memory',
+    'no_space': b'no space left on device',
+    'permission_denied': b'permission denied',
+    'too_many_open_files': b'too many open files',
+}
+
+
 class RunnerFailure(RuntimeError):
-    pass
+    def __init__(self, reason, **details):
+        super().__init__(reason)
+        self.details = details
+
+
+def stderr_summary(stream):
+    """Count fixed markers in the tail without reopening a collector-controlled path."""
+    try:
+        size = os.fstat(stream.fileno()).st_size
+        tail = os.pread(stream.fileno(), STDERR_LIMIT, max(0, size - STDERR_LIMIT)).lower()
+    except OSError:
+        return {'unavailable': True}
+    return {'bytes_scanned': len(tail), 'truncated': size > len(tail),
+            'matches': {name: tail.count(marker) for name, marker in STDERR_MARKERS.items()
+                        if marker in tail}}
 
 
 def collector_environment():
@@ -31,23 +56,25 @@ def collector_environment():
 def run_collector(executable, directory, timeout):
     """Bound execution and terminate its process group, including external tools."""
     with (directory / 'process.stdout.log').open('wb') as stdout, \
-         (directory / 'process.stderr.log').open('wb') as stderr:
+         (directory / 'process.stderr.log').open('w+b') as stderr:
         process = subprocess.Popen([str(executable)], cwd=directory,
                                    stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr,
                                    env=collector_environment(), start_new_session=True)
+        timed_out = False
         try:
-            try:
-                result = process.wait(timeout=timeout)
-            except subprocess.TimeoutExpired:
-                raise RunnerFailure('execution_timeout') from None
-            if result != 0:
-                raise RunnerFailure('collector_nonzero_exit')
+            process.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
         finally:
             try:
                 os.killpg(process.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-            process.wait()
+            result = process.wait()
+        if timed_out or result != 0:
+            # Popen uses negative return codes for termination by signal.
+            reason = 'execution_timeout' if timed_out else 'collector_nonzero_exit'
+            raise RunnerFailure(reason, collector_returncode=result, stderr=stderr_summary(stderr))
 
 
 def sha256(path):
@@ -181,7 +208,7 @@ def main():
         report['stage'] = 'complete'
         result = 0
     except RunnerFailure as error:
-        report.update(valid=False, failure_reason=str(error))
+        report.update(valid=False, failure_reason=str(error), **error.details)
     except (OSError, ValueError, zipfile.BadZipFile, RuntimeError, EOFError):
         report.update(valid=False, failure_reason='validation_runner_failed')
     finally:
