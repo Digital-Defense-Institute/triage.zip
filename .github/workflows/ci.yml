@@ -139,6 +139,13 @@ jobs:
         run: |
           set -euo pipefail
 
+          # A verified recovery bundle is pinned while upstream PR 44 is open.
+          # A live ETag does not describe this build's Linux input.
+          if [ -f Linux.Triage.UAC.candidate.zip ]; then
+            echo "LINUX_TRIAGE_TARGETS_CHANGED=false" >> "$GITHUB_ENV"
+            exit 0
+          fi
+
           # Fetch current ETag from HTTP header with retry logic
           MAX_RETRIES=3
           RETRY_DELAY=5

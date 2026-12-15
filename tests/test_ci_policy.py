@@ -86,6 +86,13 @@ class PublicationPolicyTests(unittest.TestCase):
         self.assert_policy(True, True, event='workflow_dispatch')
         self.assert_policy(True, False, event='workflow_dispatch', ref='refs/heads/feature')
 
+    def test_linux_recovery_bundle_never_publishes(self):
+        self.commit('Linux.Triage.UAC.candidate.zip')
+        self.commit('scripts/ci_policy.sh')
+        for event in ('push', 'schedule', 'workflow_dispatch'):
+            with self.subTest(event=event):
+                self.assert_policy(True, False, event=event, VELO_VERSION_CHANGED='true')
+
     def test_pull_requests_never_publish_even_with_changes(self):
         for ref in ('refs/pull/19/merge', 'refs/heads/main'):
             self.assert_policy(True, False, event='pull_request', ref=ref, VELO_VERSION_CHANGED='true')

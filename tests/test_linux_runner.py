@@ -1,9 +1,11 @@
 """Exercise runner lifecycle with synthetic executables, never host collection."""
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
 import shlex
+import signal
 import socket
 import subprocess
 import sys
@@ -11,7 +13,7 @@ import tempfile
 import time
 import unittest
 import zipfile
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'scripts/run_linux_collection.py'
@@ -48,8 +50,9 @@ class LinuxRunnerTests(unittest.TestCase):
     def test_timeout_terminates_parent_and_descendant(self):
         self.fake('sleep 60 &\necho "$!" > child.pid\nwait')
         start = time.monotonic()
-        with self.assertRaisesRegex(runner.RunnerFailure, 'execution_timeout'):
+        with self.assertRaisesRegex(runner.RunnerFailure, 'execution_timeout') as failure:
             runner.run_collector(self.executable, self.work, 0.5)
+        self.assertEqual(failure.exception.details['collector_returncode'], -signal.SIGKILL)
         self.assertLess(time.monotonic() - start, 5)
         pid = (self.work / 'child.pid').read_text().strip()
         # A killed orphan may briefly remain a zombie until init reaps it.
@@ -78,13 +81,68 @@ class LinuxRunnerTests(unittest.TestCase):
         return json.loads((self.folder / 'reports/validation-report.json').read_text())
 
     def test_execution_failure_writes_safe_report_and_removes_evidence(self):
-        self.fake('echo PRIVATE-LOG; touch fake-evidence; exit 9')
-        self.assertEqual(self.invoke(), 1)
+        self.fake('echo PRIVATE-LOG; touch fake-evidence\n'
+                  'echo "panic: PRIVATE" >&2\n'
+                  f'head -c {runner.STDERR_LIMIT + 1} /dev/zero >&2\n'
+                  'echo "/home/example/key token=PRIVATE: Permission denied" >&2\n'
+                  'echo "permission denied" >&2; exit 9')
+        with patch.object(sys, 'stdout', io.StringIO()) as stdout, \
+             patch.object(sys, 'stderr', io.StringIO()) as stderr:
+            self.assertEqual(self.invoke(), 1)
         report = self.report()
+        self.assertEqual(json.loads(stdout.getvalue()), report)
+        self.assertEqual(stderr.getvalue(), '')
         self.assertFalse(report['valid'])
         self.assertEqual(report['stage'], 'execution')
         self.assertEqual(report['failure_reason'], 'collector_nonzero_exit')
+        self.assertEqual(report['collector_returncode'], 9)
+        self.assertEqual(report['stderr'], {'bytes_scanned': 65536, 'truncated': True,
+                                           'matches': {'panic': 1, 'permission_denied': 2}})
         self.assertNotIn('PRIVATE', json.dumps(report))
+        self.assertNotIn('/home/example', json.dumps(report))
+        self.assertFalse((self.folder / 'collection').exists())
+
+    def test_stderr_at_or_below_limit_is_scanned_once(self):
+        for size in (0, 32768, 65535, 65536):
+            with self.subTest(size=size), tempfile.TemporaryFile() as stream:
+                if size:
+                    stream.write(b'panic:'.center(size, b'x'))
+                    stream.flush()
+                with patch.object(os, 'pread', wraps=os.pread) as read:
+                    summary = runner.stderr_summary(stream)
+                read.assert_called_once_with(stream.fileno(), size, 0)
+                self.assertEqual(summary, {'bytes_scanned': size, 'truncated': False,
+                                           'matches': {'panic': 1} if size else {}})
+
+    def test_stderr_samples_do_not_join_across_gap(self):
+        for gap in (b'x', b'fatal error: PRIVATE'):
+            with self.subTest(gap_size=len(gap)), tempfile.TemporaryFile() as stream:
+                stream.write(b'PANIC:'.ljust(32765) + b'pan' + gap + b'ic:' + b'panic:'.rjust(32765))
+                stream.flush()
+                fd = stream.fileno()
+                with patch.object(os, 'pread', wraps=os.pread) as read:
+                    summary = runner.stderr_summary(stream)
+                self.assertEqual(read.call_args_list, [call(fd, 32768, 0),
+                                                       call(fd, 32768, 32768 + len(gap))])
+                self.assertEqual(summary, {'bytes_scanned': 65536, 'truncated': True,
+                                           'matches': {'panic': 2}})
+
+    def test_signal_and_unrecognized_stderr(self):
+        self.fake('echo PRIVATE >&2; kill -TERM $$')
+        self.assertEqual(self.invoke(), 1)
+        report = self.report()
+        self.assertEqual(report['collector_returncode'], -signal.SIGTERM)
+        self.assertEqual(report['stderr'], {'bytes_scanned': 8, 'truncated': False, 'matches': {}})
+        self.assertFalse((self.folder / 'collection').exists())
+
+    def test_stderr_read_error_preserves_process_failure(self):
+        self.fake('exit 7')
+        with patch.object(os, 'pread', side_effect=OSError('PRIVATE')):
+            self.assertEqual(self.invoke(), 1)
+        report = self.report()
+        self.assertEqual(report['failure_reason'], 'collector_nonzero_exit')
+        self.assertEqual(report['collector_returncode'], 7)
+        self.assertEqual(report['stderr'], {'unavailable': True})
         self.assertFalse((self.folder / 'collection').exists())
 
     def test_zero_exit_without_collection_fails(self):
@@ -112,6 +170,8 @@ class LinuxRunnerTests(unittest.TestCase):
         report = self.report()
         self.assertTrue(report['valid'])
         self.assertEqual(report['stage'], 'complete')
+        self.assertNotIn('collector_returncode', report)
+        self.assertNotIn('stderr', report)
         self.assertEqual(report['collector_sha256'], digest)
         self.assertEqual(report['verified_uac_uploads'], 1)
         self.assertFalse((self.folder / 'collection').exists())
