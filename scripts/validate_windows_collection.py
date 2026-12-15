@@ -188,7 +188,8 @@ def windows_temp_scope(source):
     return None
 
 
-def record_upload_error(diagnostics, upload, source=None, archive=None, row=None):
+def record_upload_error(diagnostics, upload, source=None, archive=None, row=None, metadata=None,
+                        ambiguous_metadata=False):
     category = upload_error_category(upload.get('Error'))
     summary = diagnostics.setdefault(category, {
         'count': 0, 'stored_name_present': 0, 'nonzero_stored_size': 0,
@@ -200,6 +201,26 @@ def record_upload_error(diagnostics, upload, source=None, archive=None, row=None
         'archive_directories': 0, 'stored_name_trailing_slash': 0,
         'details_stat_is_dir_true': 0, 'details_stat_is_dir_false': 0})
     summary['count'] += 1
+    if category in ('missing_file', 'win32_error_2', 'win32_error_3'):
+        metadata_accessor = None
+        if ambiguous_metadata:
+            match = 'ambiguous'
+        elif metadata is None:
+            match = 'missing'
+        else:
+            row_size = row.get('FileSize')
+            metadata_size = metadata.get('Size')
+            if type(row_size) is int and row_size > 0 and type(metadata_size) is int and metadata_size == row_size:
+                match = 'matching_positive_size'
+                metadata_accessor = metadata.get('Accessor')
+            else:
+                match = 'size_mismatch_or_unavailable'
+        matches = summary.setdefault('source_metadata', {})
+        matches[match] = matches.get(match, 0) + 1
+        if match == 'matching_positive_size':
+            accessor = metadata_accessor if metadata_accessor in ('auto', 'ntfs', 'ntfs_vss', 'file') else 'unknown'
+            accessors = summary.setdefault('source_metadata_accessors', {})
+            accessors[accessor] = accessors.get(accessor, 0) + 1
     scope = windows_temp_scope(source) or 'outside'
     scopes = summary.setdefault('windows_temp_scopes', {})
     scopes[scope] = scopes.get(scope, 0) + 1
@@ -343,11 +364,15 @@ def validate(path, live_source_facts=None):
             archive, 'windows', (TRIAGE, AUTORUNS), 'Windows')
         unique_names = set(names)
         metadata_by_source = {}
+        duplicate_metadata_sources = set()
         for name in names:
             if name.startswith('results/') and name.endswith('.json') and unquote(name[len('results/'):-len('.json')]) == TRIAGE + '/All_Matches_Metadata':
                 for item in rows(archive, name):
                     if isinstance(item.get('SourceFile'), str):
-                        metadata_by_source[item['SourceFile']] = item
+                        source = item['SourceFile']
+                        if source in metadata_by_source:
+                            duplicate_metadata_sources.add(source)
+                        metadata_by_source[source] = item
 
         triage_rows = autoruns_rows = result_rows = successful_uploads = 0
         upload_errors = {}
@@ -388,7 +413,10 @@ def validate(path, live_source_facts=None):
                         vanished_temporary_targets[windows_temp_scope(source_file)] += 1
                         continue
                     if errored:
-                        record_upload_error(upload_errors, upload, row.get('SourceFile'), archive, row)
+                        record_upload_error(
+                            upload_errors, upload, source_file, archive, row, metadata,
+                            isinstance(source_file, str) and source_file in duplicate_metadata_sources,
+                        )
                     stored_name = upload.get('StoredName')
                     if not stored_name:
                         continue
