@@ -13,7 +13,7 @@ import tempfile
 import time
 import unittest
 import zipfile
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'scripts/run_linux_collection.py'
@@ -97,10 +97,35 @@ class LinuxRunnerTests(unittest.TestCase):
         self.assertEqual(report['failure_reason'], 'collector_nonzero_exit')
         self.assertEqual(report['collector_returncode'], 9)
         self.assertEqual(report['stderr'], {'bytes_scanned': 65536, 'truncated': True,
-                                           'matches': {'permission_denied': 2}})
+                                           'matches': {'panic': 1, 'permission_denied': 2}})
         self.assertNotIn('PRIVATE', json.dumps(report))
         self.assertNotIn('/home/example', json.dumps(report))
         self.assertFalse((self.folder / 'collection').exists())
+
+    def test_stderr_at_or_below_limit_is_scanned_once(self):
+        for size in (0, 32768, 65535, 65536):
+            with self.subTest(size=size), tempfile.TemporaryFile() as stream:
+                if size:
+                    stream.write(b'panic:'.center(size, b'x'))
+                    stream.flush()
+                with patch.object(os, 'pread', wraps=os.pread) as read:
+                    summary = runner.stderr_summary(stream)
+                read.assert_called_once_with(stream.fileno(), size, 0)
+                self.assertEqual(summary, {'bytes_scanned': size, 'truncated': False,
+                                           'matches': {'panic': 1} if size else {}})
+
+    def test_stderr_samples_do_not_join_across_gap(self):
+        for gap in (b'x', b'fatal error: PRIVATE'):
+            with self.subTest(gap_size=len(gap)), tempfile.TemporaryFile() as stream:
+                stream.write(b'PANIC:'.ljust(32765) + b'pan' + gap + b'ic:' + b'panic:'.rjust(32765))
+                stream.flush()
+                fd = stream.fileno()
+                with patch.object(os, 'pread', wraps=os.pread) as read:
+                    summary = runner.stderr_summary(stream)
+                self.assertEqual(read.call_args_list, [call(fd, 32768, 0),
+                                                       call(fd, 32768, 32768 + len(gap))])
+                self.assertEqual(summary, {'bytes_scanned': 65536, 'truncated': True,
+                                           'matches': {'panic': 2}})
 
     def test_signal_and_unrecognized_stderr(self):
         self.fake('echo PRIVATE >&2; kill -TERM $$')

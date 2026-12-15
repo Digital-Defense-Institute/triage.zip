@@ -33,15 +33,26 @@ class RunnerFailure(RuntimeError):
 
 
 def stderr_summary(stream):
-    """Count fixed markers in the tail without reopening a collector-controlled path."""
+    """Scan both ends of long logs without reopening a collector-controlled path."""
     try:
-        size = os.fstat(stream.fileno()).st_size
-        tail = os.pread(stream.fileno(), STDERR_LIMIT, max(0, size - STDERR_LIMIT)).lower()
+        fd = stream.fileno()
+        size = os.fstat(fd).st_size
+        if size <= STDERR_LIMIT:
+            samples = [os.pread(fd, size, 0).lower()]
+        else:
+            # Keep samples separate so a marker cannot span the omitted bytes.
+            half = STDERR_LIMIT // 2
+            samples = [os.pread(fd, half, 0).lower(),
+                       os.pread(fd, half, size - half).lower()]
     except OSError:
         return {'unavailable': True}
-    return {'bytes_scanned': len(tail), 'truncated': size > len(tail),
-            'matches': {name: tail.count(marker) for name, marker in STDERR_MARKERS.items()
-                        if marker in tail}}
+    scanned = sum(map(len, samples))
+    matches = {}
+    for name, marker in STDERR_MARKERS.items():
+        count = sum(sample.count(marker) for sample in samples)
+        if count:
+            matches[name] = count
+    return {'bytes_scanned': scanned, 'truncated': size > scanned, 'matches': matches}
 
 
 def collector_environment():
