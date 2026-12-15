@@ -462,6 +462,31 @@ class WindowsCollectionTests(unittest.TestCase):
         self.write()
         facts['collection_sha256'] = hashlib.sha256(self.path.read_bytes()).hexdigest()
 
+    def test_windows_missing_file_reports_only_correlated_metadata_categories(self):
+        source = r'C:\\Windows\\System32\\SECRET.etl'
+        row, metadata, _ = self.live_temporary_case(source)
+        row['Upload']['Error'] = 'not found'
+        metadata['Accessor'] = 'ntfs'
+        for records, expected in (
+            ([metadata], 'matching_positive_size'),
+            ([], 'missing'),
+            ([dict(metadata, Size=99)], 'size_mismatch_or_unavailable'),
+            ([metadata, metadata], 'ambiguous'),
+        ):
+            with self.subTest(expected=expected):
+                self.files[TRIAGE_RESULT] = jsonl(json.loads(fixture()[TRIAGE_RESULT]), row)
+                self.files['results/Windows.Triage.Targets%2FAll_Matches_Metadata.json'] = jsonl(*records)
+                self.write()
+                with self.assertRaises(validator.InvalidCollection) as raised:
+                    validator.validate(self.path)
+                report = raised.exception.diagnostics['upload_errors']['missing_file']
+                self.assertEqual(report['source_metadata'], {expected: 1})
+                if expected == 'matching_positive_size':
+                    self.assertEqual(report['source_metadata_accessors'], {'ntfs': 1})
+                else:
+                    self.assertNotIn('source_metadata_accessors', report)
+                self.assertNotIn('SECRET', json.dumps(report))
+
     def test_windows_temporary_path_scopes_are_local_and_canonical(self):
         for source, scope in ((r'C:\Windows\Temp\SECRET.exe', 'windows_temp'),
                               (r'D:\Users\runneradmin\AppData\Local\Temp\SECRET.dat', 'user_temp'),
