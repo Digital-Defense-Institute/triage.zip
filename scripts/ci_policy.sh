@@ -42,4 +42,9 @@ if [[ ${GITHUB_REF:?} == refs/heads/main && $build == true && $GITHUB_EVENT_NAME
     publish=true
   fi
 fi
+# Keep the last validated upstream release available during a downstream pin.
+if [[ -f Linux.Triage.UAC.candidate.zip ]]; then
+  publish=false
+fi
+
 printf 'build=%s\npublish=%s\n' "$build" "$publish"
