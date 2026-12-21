@@ -11,11 +11,14 @@ $ErrorActionPreference = 'Stop'
 
 function Invoke-CollectorProcess {
     param([string]$Executable, [string]$WorkingDirectory, [int]$Timeout,
-          [string]$Stdout, [string]$Stderr)
+          [string]$Stdout, [string]$Stderr, [hashtable]$Diagnostics = @{})
+    $Diagnostics.failure_reason = 'collector_launch_failed'
     $process = Start-Process -FilePath $Executable -WorkingDirectory $WorkingDirectory `
         -RedirectStandardOutput $Stdout -RedirectStandardError $Stderr -PassThru
     try {
+        $Diagnostics.failure_reason = 'collector_execution_error'
         if (-not $process.WaitForExit($Timeout * 1000)) {
+            $Diagnostics.failure_reason = 'collector_timeout'
             # Kill descendants too: the collector may be running external tools.
             $process.Kill($true)
             $process.WaitForExit()
@@ -23,12 +26,15 @@ function Invoke-CollectorProcess {
         }
         $process.WaitForExit()
         if ($process.ExitCode -ne 0) {
+            $Diagnostics.failure_reason = 'collector_nonzero_exit'
+            $Diagnostics.collector_returncode = $process.ExitCode
             throw "Collector exited with code $($process.ExitCode)."
         }
     } finally {
         if (-not $process.HasExited) { $process.Kill($true); $process.WaitForExit() }
         $process.Dispose()
     }
+    $Diagnostics.Remove('failure_reason')
 }
 
 # Dot sourcing exposes the process helper for tests without collecting this host.
@@ -67,8 +73,9 @@ try {
     # No arguments: use the exact embedded production collection configuration.
     Invoke-CollectorProcess -Executable $localCollector -WorkingDirectory $OutputDirectory `
         -Timeout $TimeoutSeconds -Stdout (Join-Path $OutputDirectory 'process.stdout.log') `
-        -Stderr (Join-Path $OutputDirectory 'process.stderr.log')
+        -Stderr (Join-Path $OutputDirectory 'process.stderr.log') -Diagnostics $report
     if ((Get-FileHash -Algorithm SHA256 -LiteralPath $localCollector).Hash.ToLowerInvariant() -ne $hash) {
+        $report.failure_reason = 'collector_bytes_changed'
         throw 'Collector bytes changed during execution.'
     }
     $report.stage = 'container-validation'
