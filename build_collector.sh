@@ -9,8 +9,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/collector_common.sh
 . "$SCRIPT_DIR/lib/collector_common.sh"
 
-# Fetch the latest Velociraptor release information from GitHub API
-response=$(fetch_with_retry "https://api.github.com/repos/Velocidex/velociraptor/releases/latest") || exit 1
+# Use the exact upstream release for the isolated nonpublishing control.
+response=$(fetch_with_retry "https://api.github.com/repos/Velocidex/velociraptor/releases/tags/v0.77.4") || exit 1
 
 # Check if response is empty
 if [ -z "$response" ]; then
@@ -111,6 +111,12 @@ download_with_retry "$ARTIFACT_URL" "Windows.Triage.Targets.zip" || exit 1
 # Compute SHA256 hash of downloaded artifact for integrity verification
 ARTIFACT_SHA256=$(sha256sum Windows.Triage.Targets.zip | cut -d' ' -f1)
 echo "Windows.Triage.Targets.zip SHA256: $ARTIFACT_SHA256"
+
+# Require the same targets used by both v0.77.5 comparison runs.
+if [[ "$ARTIFACT_SHA256" != 430643ecbc06a874ce9a8fee6c92b8fbb8188aae6f6e42c6f418db9f832938f2 ]]; then
+  echo "Windows targets differ from the comparison runs." >&2
+  exit 1
+fi
 
 # Detect a mid-build republish (release raced our build); curl already ensured
 # the download itself is complete.
