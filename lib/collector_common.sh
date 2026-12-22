@@ -122,7 +122,7 @@ download_velociraptor_asset() (
   esac
   ftype=$(file -b "$tmp/binary") || return 1
   case "$name:$ftype" in
-    *-linux-amd64*:ELF*x86-64*|*-darwin-amd64*:Mach-O*x86_64*|*-darwin-arm64*:Mach-O*arm64*) ;;
+    *-linux-amd64*:ELF*x86-64*|*-darwin-amd64*:Mach-O*x86_64*|*-darwin-arm64*:Mach-O*arm64*|*-windows-amd64.exe*:PE32+*x86-64*) ;;
     *) echo "Error: unexpected executable type for $name: $ftype" >&2; return 1 ;;
   esac
   chmod +x "$tmp/binary" || return 1

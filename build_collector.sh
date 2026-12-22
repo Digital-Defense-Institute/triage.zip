@@ -10,7 +10,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$SCRIPT_DIR/lib/collector_common.sh"
 
 # Use the exact upstream release for the isolated nonpublishing control.
-response=$(fetch_with_retry "https://api.github.com/repos/Velocidex/velociraptor/releases/tags/v0.77.4") || exit 1
+response=$(fetch_with_retry "https://api.github.com/repos/Velocidex/velociraptor/releases/tags/v0.77.6") || exit 1
 
 # Check if response is empty
 if [ -z "$response" ]; then
@@ -187,6 +187,47 @@ verify_triage_artifacts ./velociraptor
 echo "Building Windows x64 collector..."
 ./velociraptor collector --datastore ./datastore/ ./config/spec.yaml
 verify_collector_not_stub ./datastore/Velociraptor_Triage_Collector.exe
+
+# Verify the executable code in the normally repacked Windows collector against
+# the exact official AMD64 asset previously checked for the materializer fix.
+windows_asset=$(jq -ce --arg name "velociraptor-v$velociraptor_version-windows-amd64.exe.gz" '
+  [.assets[] | select(.name == $name and .state == "uploaded")] |
+  if length == 1 then .[0] | {name, url: .browser_download_url, size, digest} else empty end
+' <<< "$response")
+expected_windows_digest="sha256:851ea6880337a2a62b76abe43d5ce72bdbbbbf26c421db5c1e4253d70c31b1b6"
+if [[ $(jq -r '.digest' <<< "$windows_asset") != "$expected_windows_digest" ]]; then
+  echo "Windows release asset differs from the verified v0.77.6 input." >&2
+  exit 1
+fi
+download_velociraptor_asset "$windows_asset" ./velociraptor_windows_reference.exe
+python3 - ./velociraptor_windows_reference.exe ./datastore/Velociraptor_Triage_Collector.exe <<'PYCODE'
+from pathlib import Path
+import struct
+import sys
+
+
+def executable_section(path):
+    data = Path(path).read_bytes()
+    pe_offset, = struct.unpack_from("<I", data, 0x3c)
+    if data[:2] != b"MZ" or data[pe_offset:pe_offset + 4] != b"PE\0\0":
+        raise SystemExit(f"Invalid PE headers: {path}")
+    machine, count = struct.unpack_from("<HH", data, pe_offset + 4)
+    optional_size, = struct.unpack_from("<H", data, pe_offset + 20)
+    if machine != 0x8664:
+        raise SystemExit(f"Unexpected PE architecture: {path}")
+    section_table = pe_offset + 24 + optional_size
+    for offset in range(section_table, section_table + 40 * count, 40):
+        if data[offset:offset + 8] == b".text\0\0\0":
+            size, start = struct.unpack_from("<II", data, offset + 16)
+            if size and start and start + size <= len(data):
+                return data[start:start + size]
+    raise SystemExit(f"Missing or invalid PE .text section: {path}")
+
+
+if executable_section(sys.argv[1]) != executable_section(sys.argv[2]):
+    raise SystemExit("Repacked Windows .text differs from the verified release asset.")
+PYCODE
+echo "Windows collector executable section matches verified v0.77.6 asset $expected_windows_digest"
 
 # Build the Linux collector using the same datastore
 echo "Building Linux collector..."
