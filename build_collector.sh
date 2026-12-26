@@ -112,9 +112,9 @@ download_with_retry "$ARTIFACT_URL" "Windows.Triage.Targets.zip" || exit 1
 ARTIFACT_SHA256=$(sha256sum Windows.Triage.Targets.zip | cut -d' ' -f1)
 echo "Windows.Triage.Targets.zip SHA256: $ARTIFACT_SHA256"
 
-# Require the same targets used by both v0.77.5 comparison runs.
-if [[ "$ARTIFACT_SHA256" != 430643ecbc06a874ce9a8fee6c92b8fbb8188aae6f6e42c6f418db9f832938f2 ]]; then
-  echo "Windows targets differ from the comparison runs." >&2
+# Require the Windows targets verified before this isolated PR 44 run.
+if [[ "$ARTIFACT_SHA256" != b00fc0c7ea43383339fd3e19b7c31b5c9b8cbbbe1040fb6d5a09b39f0309b905 ]]; then
+  echo "Windows targets differ from the preflight snapshot." >&2
   exit 1
 fi
 
@@ -149,10 +149,10 @@ rm Windows.Triage.Targets.zip
 
 # Verify and extract the pinned Linux.Triage.UAC artifact
 mkdir -p ./datastore/artifact_definitions/Linux/Triage
-# Linux.Triage.UAC built from velociraptor-triage-collector commit
-# dcf0b1fbcc2e7294c930b10df7438ac17e89aeb1 (guarded PE profile based on PR 44).
+# Linux.Triage.UAC published from upstream merge 8c36786bc7f356cd16d4437e14e2bdeb3eaa8a22.
+# The live ZIP matches the gh-pages deployment e699deae1fad28df5b81a858d6db1ece5675bb6e.
 # Restore the live download and ETag check once the corrected upstream bundle passes CI.
-LINUX_ARTIFACT_SHA256=6ecbb8a964980d59bc309700a2dbae631423d99a2b3d1f1b0ec624feb1bfd242
+LINUX_ARTIFACT_SHA256=3f58f6bcb83eae84d44e68acc78f08a881ec7c43d877732e58d4579f4604473c
 echo "$LINUX_ARTIFACT_SHA256  Linux.Triage.UAC.candidate.zip" | sha256sum --check --strict || exit 1
 cp Linux.Triage.UAC.candidate.zip Linux.Triage.UAC.zip || exit 1
 unset LINUX_TRIAGE_ETAG
