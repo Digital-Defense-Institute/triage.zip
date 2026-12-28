@@ -18,10 +18,10 @@ TargetArgs: {}
 EncryptionScheme: None
 
 # Following can be Y or N
-OptVerbose: Y
-OptBanner: Y
-OptPrompt: N
-OptAdmin: Y
+OptVerbose: true
+OptBanner: true
+OptPrompt: false
+OptAdmin: true
 
 # A path to use for the temp file (Blank for system default)
 OptTempdir: ""

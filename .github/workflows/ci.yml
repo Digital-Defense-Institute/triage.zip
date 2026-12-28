@@ -46,7 +46,7 @@ jobs:
             CURRENT_VERSION=$(jq -r '.velociraptor_version // "unknown"' data/velociraptor-version.json)
           fi
 
-          RESPONSE=$(curl --fail --silent --show-error --retry 3 -H "Accept: application/vnd.github+json" -H "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/repos/Velocidex/velociraptor/releases/latest)
+          RESPONSE=$(curl --fail --silent --show-error --retry 3 -H "Accept: application/vnd.github+json" -H "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/repos/Velocidex/velociraptor/releases/tags/v0.77.4)
           if [ -z "$RESPONSE" ]; then
             echo "Error: Unable to fetch Velociraptor release metadata" >&2
             exit 1
